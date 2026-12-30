@@ -54,11 +54,11 @@ import Testing
 
     @Test func retreatsCountSentencesTheServiceGaveUpOn() {
         let d = diag()
-        d.record(sentence("them", via: "zenmux"))
-        d.record(sentence("them", via: "google", fallbacks: ["zenmux:rateLimited"]))
-        d.record(sentence("them", via: "google", fallbacks: ["zenmux:timeout"]))
+        d.record(sentence("them", via: "custom"))
+        d.record(sentence("them", via: "apple", fallbacks: ["custom:rateLimited"]))
+        d.record(sentence("them", via: "apple", fallbacks: ["custom:timeout"]))
         d.record(sentence("them", via: "apple", fallbacks: ["google:rateLimited"]))
-        #expect(d.retreats.map(\.0) == ["google"])
+        #expect(d.retreats.map(\.0) == ["apple"])
         #expect(d.retreats.first?.1 == 2)
     }
 

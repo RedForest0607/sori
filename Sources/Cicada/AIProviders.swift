@@ -61,21 +61,23 @@ struct AIProvider: Identifiable, Equatable {
         voiceModels: [], voices: [], clones: false, hearsAudio: false, spacing: 0.1)
 
     static let custom = AIProvider(
-        id: .custom, name: L("自定义服务"), base: nil, site: nil,
+        id: .custom, name: "Local AI (Ollama)", base: nil, site: nil,
         textModels: [], voiceModels: [], voices: [], clones: false, hearsAudio: false, spacing: 0.1)
 
-    static let all: [AIProvider] = [.ling, .openrouter, .zenmux, .openai, .custom]
+    /// 로컬 전용 포크(Sori)에서는 외부 클라우드 프로바이더를 제거하고 로컬 서비스만 허용한다.
+    static let all: [AIProvider] = [.custom]
 
-    static func named(_ raw: String) -> AIProvider { all.first { $0.id.rawValue == raw } ?? .ling }
+    static func named(_ raw: String) -> AIProvider { .custom }
 
+    /// 루프백(localhost / 127.0.0.1 / ::1) 주소만 허용하여 외부 네트워크 송신을 원천 차단한다.
     static func customBase(_ raw: String) -> URL? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
-        if !s.contains("://") { s = (isNearby(s) ? "http://" : "https://") + s }
+        if !s.contains("://") { s = "http://" + s }
         if !s.hasSuffix("/") { s += "/" }
         guard let url = URL(string: s), let host = url.host, !host.isEmpty else { return nil }
-        if url.scheme == "https" { return url }
-        return url.scheme == "http" && isNearby(host) ? url : nil
+        guard url.scheme == "http" || url.scheme == "https" else { return nil }
+        return isLocal(host) ? url : nil
     }
 
     static func isLocal(_ hostOrURL: String) -> Bool {

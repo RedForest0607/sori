@@ -58,6 +58,9 @@ final class LingStub: URLProtocol, @unchecked Sendable {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [LingStub.self]
         ling.session = URLSession(configuration: config)
+        let loopback = URL(string: "http://127.0.0.1:11434/v1/")
+        ling.config = { AIConfig(provider: .ling, base: loopback, textModel: "Ling-3.1-flash",
+                                 voiceModel: "Ming-3.0-tts-0.5B", voiceBase: loopback) }
         return ling
     }
 
@@ -95,8 +98,8 @@ final class LingStub: URLProtocol, @unchecked Sendable {
     private func notesClient(own: Bool) -> LingClient {
         let ling = client()
         AIKey.save("sk-main-1111111111", "custom")
-        ling.config = { AIConfig(provider: .custom, base: URL(string: "https://main.example/v1/"), textModel: "mt",
-                                 notesModel: "big", notesBase: own ? URL(string: "https://notes.example/v1/") : nil,
+        ling.config = { AIConfig(provider: .custom, base: URL(string: "http://127.0.0.1:11434/v1/"), textModel: "mt",
+                                 notesModel: "big", notesBase: own ? URL(string: "http://localhost:11435/v1/") : nil,
                                  notesOwnService: own) }
         return ling
     }
@@ -108,7 +111,7 @@ final class LingStub: URLProtocol, @unchecked Sendable {
         _ = try await ling.chat(content: "x", instruction: "Notes.", priority: .notes, json: true)
         _ = try await ling.chat(content: "y", instruction: "Translate.", priority: .translate)
         #expect(LingStub.seen.map { $0.body["model"] as? String } == ["big", "mt"])
-        #expect(LingStub.sent.map(\.host) == ["notes.example", "main.example"])
+        #expect(LingStub.sent.map(\.host) == ["localhost", "127.0.0.1"])
         #expect(LingStub.sent.map(\.auth) == ["Bearer sk-notes-222222222", "Bearer sk-main-1111111111"])
     }
 
@@ -120,7 +123,7 @@ final class LingStub: URLProtocol, @unchecked Sendable {
         let same = notesClient(own: false)
         AIKey.save("sk-notes-222222222", LingClient.notesKeyName)
         _ = try await same.chat(content: "x", instruction: "Notes.", priority: .notes)
-        #expect(LingStub.sent.last?.host == "main.example" && LingStub.sent.last?.auth == "Bearer sk-main-1111111111")
+        #expect(LingStub.sent.last?.host == "127.0.0.1" && LingStub.sent.last?.auth == "Bearer sk-main-1111111111")
         #expect(LingStub.seen.last?.body["model"] as? String == "big")
     }
 
@@ -140,7 +143,7 @@ final class LingStub: URLProtocol, @unchecked Sendable {
         let ling = client()
         AIKey.save("sk-main-1111111111", "custom")
         AIKey.save("sk-notes-222222222", LingClient.notesKeyName)
-        ling.config = { AIConfig(provider: .custom, base: URL(string: "https://main.example/v1/"), textModel: "mt",
+        ling.config = { AIConfig(provider: .custom, base: URL(string: "http://127.0.0.1:11434/v1/"), textModel: "mt",
                                  notesOwnService: true, notesBadAddress: true) }
         await #expect(throws: LingClient.Failure.noKey) {
             try await ling.chat(content: "x", instruction: "Notes.", priority: .notes)
@@ -149,7 +152,7 @@ final class LingStub: URLProtocol, @unchecked Sendable {
     }
 
     @Test func notesFallBackToTranslationUntilSet() {
-        let base = URL(string: "https://main.example/v1/")
+        let base = URL(string: "http://127.0.0.1:11434/v1/")
         let plain = AIConfig(provider: .custom, base: base, textModel: "mt")
         #expect(!plain.notesApart && plain.forNotes == plain)
         let model = AIConfig(provider: .custom, base: base, textModel: "mt", notesModel: "big")
@@ -340,6 +343,19 @@ final class LingStub: URLProtocol, @unchecked Sendable {
         #expect(LingStub.seen.isEmpty)
     }
 
+    @Test func nonLoopbackBaseURLIsBlockedWithoutHittingSession() async {
+        LingStub.reset(200, LingStub.chatReply("Hello."))
+        let ling = client()
+        AIKey.save("sk-ext-1111111111", "custom")
+        for blocked in ["https://api.example.com/v1/", "http://192.168.1.20:11434/v1/"] {
+            ling.config = { AIConfig(provider: .custom, base: URL(string: blocked), textModel: "mt") }
+            await #expect(throws: LingClient.Failure.network) {
+                try await ling.chat(content: "x", instruction: "y", priority: .translate)
+            }
+        }
+        #expect(LingStub.sent.isEmpty && LingStub.seen.isEmpty)
+    }
+
     @Test func startsAreSpacedAndGoInPriorityOrder() async throws {
         let ling = client()
         LingStub.reset(200, LingStub.chatReply("ok"))
@@ -354,5 +370,65 @@ final class LingStub: URLProtocol, @unchecked Sendable {
         for (a, b) in zip(times, times.dropFirst()) {
             #expect(b.timeIntervalSince(a) >= 0.55)
         }
+    }
+
+    // MARK: File transcription
+
+    private func whisperClient(hearBase: URL?) -> LingClient {
+        let ling = client()
+        AIKey.save("sk-local-0000", "custom")
+        ling.config = { AIConfig(provider: .custom, base: URL(string: "http://127.0.0.1:11434/v1/"), textModel: "mt",
+                                 hearModel: "whisper-large-v3-turbo", hearBase: hearBase) }
+        return ling
+    }
+
+    @Test func transcribeFileParsesVerboseJSONSegmentsAndPreservesAcronyms() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let audioURL = folder.appendingPathComponent("meeting.m4a")
+        try Data([0x00, 0x01, 0x02]).write(to: audioURL)
+        let payload: [String: Any] = [
+            "language": "ko",
+            "text": "AWS 인프라와 Nginx 설정을 확인했습니다. 배포 완료했습니다.",
+            "segments": [
+                ["start": 0.0, "end": 3.5, "text": "  AWS 인프라와 Nginx 설정을 확인했습니다.  "],
+                ["start": 3.5, "end": 4.0, "text": "   "],
+                ["start": 4.0, "end": 6.2, "text": "배포 완료했습니다."],
+            ],
+        ]
+        let json = String(data: try JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!
+        LingStub.reset(200, json)
+        let ling = whisperClient(hearBase: URL(string: "http://127.0.0.1:8000/v1/"))
+        let (segments, lang) = try await ling.transcribeFile(audioURL, language: "ko-KR")
+        #expect(lang == "ko")
+        #expect(segments == [
+            TranscribedSegment(text: "AWS 인프라와 Nginx 설정을 확인했습니다.", start: 0.0, end: 3.5),
+            TranscribedSegment(text: "배포 완료했습니다.", start: 4.0, end: 6.2),
+        ])
+    }
+
+    @Test func transcribeFileFallsBackToTopLevelTextWhenSegmentsOmitted() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let audioURL = folder.appendingPathComponent("clip.wav")
+        try Data([0x52, 0x49, 0x46, 0x46]).write(to: audioURL)
+        let json = #"{"text": "  단일 텍스트 응답입니다.  ", "language": "ko"}"#
+        LingStub.reset(200, json)
+        let ling = whisperClient(hearBase: URL(string: "http://127.0.0.1:8000/v1/"))
+        let (segments, lang) = try await ling.transcribeFile(audioURL, language: "ko-KR")
+        #expect(lang == "ko")
+        #expect(segments == [TranscribedSegment(text: "단일 텍스트 응답입니다.", start: 0, end: 0)])
+    }
+
+    @Test func transcribeFileBlocksNonLoopbackHearBaseWithoutHittingSession() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let audioURL = folder.appendingPathComponent("secret.mp3")
+        try Data([0xFF, 0xFB]).write(to: audioURL)
+        LingStub.reset(200, #"{"text": "should not run"}"#)
+        for blocked in ["https://api.example.com/v1/", "http://192.168.1.20:8000/v1/"] {
+            let ling = whisperClient(hearBase: URL(string: blocked))
+            await #expect(throws: LingClient.Failure.network) {
+                try await ling.transcribeFile(audioURL, language: "ko-KR")
+            }
+        }
+        #expect(LingStub.sent.isEmpty && LingStub.seen.isEmpty)
     }
 }

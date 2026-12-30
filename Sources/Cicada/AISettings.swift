@@ -5,6 +5,7 @@ struct AISettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var ling: LingClient
     @ObservedObject var settings: AppSettings
+    @ObservedObject private var whisperManager = LocalWhisperManager.shared
     @State private var draft = ""
     @State private var editing = false
     @State private var baseDraft = ""
@@ -377,53 +378,107 @@ struct AISettingsView: View {
         }
     }
 
+    /// 현재 선택된 로컬 ASR 엔진 모드 판별
+    private var asrMode: String {
+        if !settings.aiCustomRecognize { return "apple" }
+        let base = settings.aiCustomHearBase.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hearModel = settings.aiCustomHearModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hearModel == LocalWhisperManager.defaultModel &&
+            (base.isEmpty || base.contains("127.0.0.1:8000") || base.contains("localhost:8000")) {
+            return "mlx-whisper"
+        }
+        return "custom"
+    }
+
+    private func asrModeTitle(_ mode: String) -> String {
+        switch mode {
+        case "mlx-whisper": return "MLX Whisper (whisper-large-v3-turbo)"
+        case "custom": return "기타 로컬 ASR 서버"
+        default: return "Apple Speech (온디바이스)"
+        }
+    }
+
     @ViewBuilder private var hearSection: some View {
         let c = settings.aiConfig
+        let mode = asrMode
         let own = settings.aiCustomRecognize
         let hearModel = settings.aiCustomHearModel
         let host = (settings.aiCustomHearBase.isEmpty ? c.base : AIProvider.customBase(settings.aiCustomHearBase))?.host ?? textHost
         let hear = ling.aiCheck.hear
+        let statusColor: Color = {
+            if !own { return Palette.ok }
+            if mode == "mlx-whisper" {
+                switch whisperManager.status {
+                case .running: return Palette.ok
+                case .starting: return Palette.warn
+                case .failed: return Palette.error
+                case .stopped: return hear?.ok == true ? Palette.ok : Color(white: 0.75)
+                }
+            }
+            return hear?.ok == true ? Palette.ok : hear == nil ? Color(white: 0.75) : Palette.error
+        }()
         HStack(spacing: 10) {
-            Circle().fill(!own ? Palette.ok : hear?.ok == true ? Palette.ok : hear == nil ? Color(white: 0.75) : Palette.error)
+            Circle().fill(statusColor)
                 .frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
-                Text("语音识别").font(.system(size: 13)).foregroundStyle(Palette.ink)
-                Text(own ? L("会议的声音会发到 \(host)；连不上时用本机") : L("更快，不花钱，声音不出这台 Mac"))
+                Text("음성 인식 (ASR)").font(.system(size: 13)).foregroundStyle(Palette.ink)
+                Text(mode == "mlx-whisper"
+                     ? whisperManager.status.label
+                     : own ? "로컬 ASR 서버(\(host))로 전사 (외부 전송 없음)"
+                           : "Apple Speech 온디바이스 인식 (외부 전송 없음)")
                     .font(.system(size: 11)).foregroundStyle(Palette.tertiary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            Segments(options: [("mac", L("本机")), ("own", L("自建服务"))], value: own ? "own" : "mac") {
-                settings.aiCustomRecognize = $0 == "own"
-                if $0 == "own" { open.insert("hear") }
-                model.applyAIService()
+            PillMenu(
+                value: asrModeTitle(mode),
+                options: [
+                    ("apple", "Apple Speech (온디바이스)"),
+                    ("mlx-whisper", "MLX Whisper (whisper-large-v3-turbo)"),
+                    ("custom", "기타 로컬 ASR 서버"),
+                ]
+            ) { picked in
+                switch picked {
+                case "apple":
+                    settings.aiCustomRecognize = false
+                    LocalWhisperManager.shared.stop()
+                    model.applyAIService()
+                case "mlx-whisper":
+                    settings.aiCustomRecognize = true
+                    settings.aiCustomHearModel = LocalWhisperManager.defaultModel
+                    settings.aiCustomHearBase = LocalWhisperManager.defaultBaseURL
+                    open.insert("hear")
+                    model.applyAIService()
+                default:
+                    settings.aiCustomRecognize = true
+                    open.insert("hear")
+                    model.applyAIService()
+                }
             }
         }
         .padding(.horizontal, 16).frame(minHeight: 52)
         if own {
             VStack(alignment: .leading, spacing: 8) {
-                Text("需支持 /audio/transcriptions，例如 Qwen3-ASR、Whisper。下一场会议起生效。")
-                    .font(.system(size: 11)).foregroundStyle(Palette.tertiary).fixedSize(horizontal: false, vertical: true)
-                CommitField(label: L("模型"), placeholder: L("例如 qwen3-asr"), value: hearModel) {
+                if mode == "mlx-whisper" {
+                    Text("앱 내부에서 자동으로 로컬 mlx-whisper-server(127.0.0.1:8000)를 실행합니다. 별도 터미널 실행이 필요 없습니다.")
+                        .font(.system(size: 11)).foregroundStyle(Palette.tertiary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("루프백(127.0.0.1 / localhost) OpenAI 호환 /audio/transcriptions 서버만 허용됩니다.")
+                        .font(.system(size: 11)).foregroundStyle(Palette.tertiary).fixedSize(horizontal: false, vertical: true)
+                }
+                CommitField(label: L("模型"), placeholder: "whisper-large-v3-turbo", value: hearModel) {
                     settings.aiCustomHearModel = $0
                     model.applyAIService()
                 }
-                CommitField(label: L("地址"), placeholder: L("跟上面一样"), value: settings.aiCustomHearBase) {
+                CommitField(label: L("地址"), placeholder: "http://127.0.0.1:8000/v1", value: settings.aiCustomHearBase) {
                     settings.aiCustomHearBase = $0
                     model.applyAIService()
                 }
-                localNetworkNote(settings.aiCustomHearBase)
                 if hearModel.isEmpty {
-                    Text("填上模型才会用它识别。").font(.system(size: 12)).foregroundStyle(Palette.warn)
+                    Text("모델 이름을 입력해야 로컬 ASR이 동작합니다.").font(.system(size: 12)).foregroundStyle(Palette.warn)
                 } else if let line = ling.aiCheck.hearLine(host: host, model: hearModel) {
                     Text(line).font(.system(size: 12)).foregroundStyle(Palette.error).fixedSize(horizontal: false, vertical: true)
-                    if hear == .localNetworkDenied {
-                        HStack(spacing: 8) {
-                            SoftButton(L("打开系统设置"), dark: true) { model.openLocalNetworkSettings() }
-                            SoftButton(L("重新检查")) { Task { await ling.check() } }
-                        }
-                    }
                 } else if case .ok(let s)? = hear {
-                    Text(L("听一秒音频 \(String(format: "%.1f", s)) 秒")).font(.system(size: 11)).foregroundStyle(Palette.tertiary)
+                    Text("1초 오디오 처리 시간: \(String(format: "%.2f", s))초").font(.system(size: 11)).foregroundStyle(Palette.tertiary)
                 }
             }
             .padding(.leading, 34).padding(.trailing, 16).padding(.bottom, 14)

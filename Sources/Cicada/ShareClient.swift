@@ -199,34 +199,10 @@ final class ShareClient {
         var retryAfter: Int?
     }
 
+    /// 로컬 전용 포크(Sori)에서는 외부 공유 서버(cicada.indaloop.app) 업로드를 전면 차단한다.
     private func send(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:],
                       signer: (Curve25519.Signing.PrivateKey, String)?) async throws -> (Data, Int) {
-        var req = URLRequest(url: URL(string: path, relativeTo: base)!)
-        req.httpMethod = method
-        req.timeoutInterval = 90
-        req.httpBody = body
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("\(Self.platform)/\(Self.version)", forHTTPHeaderField: "X-Cicada-Client")
-        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-        if let (key, id) = signer {
-            let time = String(Int(Date().timeIntervalSince1970))
-            var raw = Data(count: 16)
-            _ = raw.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
-            let nonce = Self.b64url(raw)
-            let hash = SHA256.hash(data: body ?? Data()).map { String(format: "%02x", $0) }.joined()
-            let message = "\(method)\n\(path)\n\(time)\n\(nonce)\n\(hash)"
-            let sig = try key.signature(for: Data(message.utf8))
-            req.setValue(id, forHTTPHeaderField: "X-Cicada-Device")
-            req.setValue(time, forHTTPHeaderField: "X-Cicada-Time")
-            req.setValue(nonce, forHTTPHeaderField: "X-Cicada-Nonce")
-            req.setValue(Self.b64url(sig), forHTTPHeaderField: "X-Cicada-Signature")
-        }
-        do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
-        } catch {
-            throw Failure(code: "network", retryAfter: nil)
-        }
+        throw Failure(code: "disabled", retryAfter: nil)
     }
 
     private func signed(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:]) async throws -> (Data, Int) {

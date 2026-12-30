@@ -22,17 +22,12 @@ final class Updates: ObservableObject {
 
     static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
+    /// 로컬 전용 포크(Sori)에서는 외부 GitHub 업데이트 확인 및 자동 설치를 완전히 비활성화한다.
     func start() {
-        lastChecked = checker.lastChecked
-        guard !DevBuild.isDev || ProcessInfo.processInfo.environment["CICADA_UPDATE_FEED"] != nil else { return }
-        started = true
-        checker.start()
+        started = false
     }
 
-    func panelOpened() {
-        guard started, check != .checking else { return }
-        Task { await checker.checkIfDue(after: UpdateChecker.stale) }
-    }
+    func panelOpened() {}
 
     static func checkedAgo(_ date: Date, now: Date = Date()) -> String {
         let s = max(0, now.timeIntervalSince(date))
@@ -77,41 +72,10 @@ final class Updates: ObservableObject {
     }
 
     func checkNow() {
-        guard check != .checking else { return }
-        check = .checking
-        Task {
-            let reached = await checker.check()
-            check = update != nil ? .idle : reached ? .upToDate : .failed
-            try? await Task.sleep(for: .seconds(4))
-            if check != .checking { check = .idle }
-        }
+        check = .upToDate
     }
 
     func install(model: AppModel) {
-        guard let update, progress == nil else { return }
-        if model.running, let id = model.store.liveID, !(model.store.session(id)?.lines.isEmpty ?? true) {
-            NSApp.activate()
-            let alert = NSAlert()
-            alert.messageText = L("正在记录会议")
-            alert.informativeText = L("安装更新会结束这场记录，已记下的内容会保存。")
-            alert.addButton(withTitle: L("结束并更新"))
-            alert.addButton(withTitle: L("取消"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-            model.stop()
-        }
-        progress = 0
-        failure = nil
-        installing = true
-        Task {
-            do {
-                try await Updater.install(update) { [weak self] in self?.progress = $0 }
-            } catch {
-                debugLog("update install failed: \(error.localizedDescription)")
-                installing = false
-                progress = nil
-                failure = error.localizedDescription
-                NSWorkspace.shared.open(update.url)
-            }
-        }
+        failure = L("로컬 전용 모드에서는 외부 업데이트가 비활성화되어 있습니다.")
     }
 }

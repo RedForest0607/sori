@@ -102,6 +102,12 @@ enum AIKey {
     }
 }
 
+struct TranscribedSegment: Equatable, Sendable {
+    let text: String
+    let start: Double
+    let end: Double
+}
+
 // MARK: - Ling client
 
 @MainActor
@@ -665,6 +671,11 @@ final class LingClient: ObservableObject {
                     body["voice"] = voice ?? c.voices.first?.id ?? "Kore"
                 }
                 req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+                guard let host = req.url?.host, AIProvider.isLocal(host) else {
+                    debugLog("sori: blocked non-loopback speech request to \(req.url?.absoluteString ?? "nil")")
+                    cont.finish(throwing: Failure.network)
+                    return
+                }
                 do {
                     let (bytes, response) = try await self.session.bytes(for: req)
                     let http = response as? HTTPURLResponse
@@ -761,6 +772,66 @@ final class LingClient: ObservableObject {
         }
     }
 
+    /// 오디오 파일을 로컬 Whisper 호환 서버(`/audio/transcriptions`)로 전송해 타임스탬프가 포함된 세그먼트를 받아온다.
+    func transcribeFile(_ audioURL: URL, language: String?, timeout: TimeInterval = 600) async throws -> (segments: [TranscribedSegment], language: String?) {
+        guard let key else { throw Failure.noKey }
+        let c = config()
+        guard let base = c.hearBase, let model = c.hearModel else { throw Failure.noKey }
+        let fileData = try Data(contentsOf: audioURL)
+        let asked = Date()
+        await acquire(.translate)
+        let queued = Date().timeIntervalSince(asked)
+        let started = Date()
+        let call = CallLabel(provider: c.provider.id.rawValue, model: model, role: "heard-them")
+        var req = URLRequest(url: base.appendingPathComponent("audio/transcriptions"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = timeout
+        let boundary = "cicada-" + UUID().uuidString
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        var fields = [("model", model), ("temperature", "0"), ("response_format", "verbose_json")]
+        if let language { fields.append(("language", String(language.prefix { $0 != "-" }))) }
+        let mimeType: String
+        switch audioURL.pathExtension.lowercased() {
+        case "m4a": mimeType = "audio/mp4"
+        case "mp3": mimeType = "audio/mpeg"
+        case "wav": mimeType = "audio/wav"
+        default: mimeType = "application/octet-stream"
+        }
+        req.httpBody = Self.multipart(fields: fields, file: fileData, boundary: boundary,
+                                      filename: audioURL.lastPathComponent, mimeType: mimeType)
+        do {
+            let data = try await send(req, key: key, contentType: nil)
+            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure.parse }
+            var segments: [TranscribedSegment] = []
+            if let rawSegments = root["segments"] as? [[String: Any]] {
+                for seg in rawSegments {
+                    guard let rawText = seg["text"] as? String else { continue }
+                    let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { continue }
+                    let start = (seg["start"] as? NSNumber)?.doubleValue ?? 0
+                    let end = (seg["end"] as? NSNumber)?.doubleValue ?? start
+                    segments.append(TranscribedSegment(text: trimmed, start: start, end: end))
+                }
+            }
+            if segments.isEmpty, let rawText = root["text"] as? String {
+                let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    segments.append(TranscribedSegment(text: trimmed, start: 0, end: 0))
+                }
+            }
+            let totalChars = segments.reduce(0) { $0 + $1.text.count }
+            report(call, .translate, at: started, queued: queued, outcome: "ok", chars: totalChars)
+            return (segments, root["language"] as? String)
+        } catch let failure as Failure {
+            report(call, .translate, at: started, queued: queued, outcome: Self.name(failure))
+            if failure == .rateLimited { _ = rateLimited(1, retryAfter: lastRetryAfter, gate: gate()) }
+            throw failure
+        } catch {
+            report(call, .translate, at: started, queued: queued, outcome: "parse")
+            throw Failure.parse
+        }
+    }
+
     private func checkHearing(_ c: AIConfig, key: String) async -> AICheck.Hearing {
         let started = Date()
         do {
@@ -774,12 +845,13 @@ final class LingClient: ObservableObject {
         }
     }
 
-    nonisolated static func multipart(fields: [(String, String)], file: Data, boundary: String) -> Data {
+    nonisolated static func multipart(fields: [(String, String)], file: Data, boundary: String,
+                                      filename: String = "audio.wav", mimeType: String = "audio/wav") -> Data {
         var d = Data()
         for (name, value) in fields {
             d.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
         }
-        d.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
+        d.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n".utf8))
         d.append(file)
         d.append(Data("\r\n--\(boundary)--\r\n".utf8))
         return d
@@ -829,8 +901,13 @@ final class LingClient: ObservableObject {
         return try await send(req, key: key, notes: notes)
     }
 
+    /// 모든 HTTP 전송 직전에 루프백 호스트 여부를 강제 검증한다.
     private func send(_ request: URLRequest, key: String, contentType: String? = "application/json",
                       notes: Bool = false) async throws -> Data {
+        guard let host = request.url?.host, AIProvider.isLocal(host) else {
+            debugLog("sori: blocked non-loopback request to \(request.url?.absoluteString ?? "nil")")
+            throw Failure.network
+        }
         var req = request
         if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         if let contentType { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }

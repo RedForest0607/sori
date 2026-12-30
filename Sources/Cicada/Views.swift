@@ -894,6 +894,23 @@ struct MainWindowView: View {
             .padding(.bottom, query.isEmpty || matches.isEmpty ? 6 : 0)
             if !query.isEmpty, !matches.isEmpty { matchBar }
 
+            Button { model.chooseImportFiles() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(.system(size: 12, weight: .medium))
+                    Text("음성 파일 업로드")
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer()
+                }
+                .foregroundStyle(Palette.ink)
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Palette.fill))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 4)
+
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     let all = RecordList.groups(filtered)

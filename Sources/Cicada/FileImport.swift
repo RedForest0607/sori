@@ -149,21 +149,36 @@ final class FileImporter: ObservableObject {
         }
         guard !Task.isCancelled, store.session(job.id) != nil else { return }
 
+        let useLocalServer = Recognition.serverPreferred && translator.ling.transcribes
         var lang = job.lang ?? sourceLanguages[0]
         let named = job.lang ?? sourceLanguages.first { $0.locale == settings.importLanguage }
-        if Recognition.cloudOnly { lang = named ?? lastLanguage } else if job.lang == nil { lang = await language(of: pcm) }
+        if useLocalServer {
+            lang = job.lang ?? sourceLanguages.first { $0.locale == settings.importLanguage }
+                ?? sourceLanguages.first { $0.code == "ko" } ?? sourceLanguages[0]
+        } else if Recognition.cloudOnly {
+            lang = named ?? lastLanguage
+        } else if job.lang == nil {
+            lang = await language(of: pcm)
+        }
         guard !Task.isCancelled else { return }
         let target = settings.resolvedTarget(source: lang.code)
-        debugLog("import: \(job.id) \(lang.locale) → \(target)")
-        if Recognition.cloudOnly, !translator.ling.hearsAudio {
+        debugLog("import: \(job.id) \(lang.locale) → \(target)\(useLocalServer ? " (local server)" : "")")
+        if !useLocalServer, Recognition.cloudOnly, !translator.ling.hearsAudio {
             debugLog("import: \(job.id) needs a Ling key")
             return
+        }
+        if useLocalServer, translator.ling.config().hearBase?.port == 8000 {
+            let ready = await LocalWhisperManager.shared.waitUntilReady()
+            guard ready else {
+                debugLog("import: \(job.id) local Whisper server not ready")
+                return
+            }
         }
         hearFailures = 0
         let heardTarget = settings.resolvedTarget(source: named?.code)
 
         do {
-            if await Recognition.status(lang.locale) != .installed {
+            if !useLocalServer, await Recognition.status(lang.locale) != .installed {
                 try await Recognition.install(lang.locale) { _ in self.phase = .downloading(lang.name) }
             }
             guard !Task.isCancelled else { return }
@@ -187,7 +202,16 @@ final class FileImporter: ObservableObject {
                     voices?.tag(line.id, from: line.t, to: k + 1 < sentences.count ? sentences[k + 1].t : end)
                 }
             }
-            if !Recognition.legacy, !Recognition.cloudOnly, Recognition.host == nil, #available(macOS 26, *) {
+            if useLocalServer {
+                let gotAccess = job.url.startAccessingSecurityScopedResource()
+                defer { if gotAccess { job.url.stopAccessingSecurityScopedResource() } }
+                let (segments, detectedLang) = try await translator.ling.transcribeFile(job.url, language: lang.locale)
+                for seg in segments {
+                    guard !Task.isCancelled, store.session(job.id) != nil else { break }
+                    heard = max(heard, seg.end)
+                    add([(seg.text, seg.start)], seg.end, detectedLang, nil)
+                }
+            } else if !Recognition.legacy, !Recognition.cloudOnly, Recognition.host == nil, #available(macOS 26, *) {
                 let transcriber = SpeechTranscriber(locale: Locale(identifier: lang.locale), transcriptionOptions: [],
                                                     reportingOptions: [], attributeOptions: [.audioTimeRange])
                 let file = try AVAudioFile(forReading: pcm)

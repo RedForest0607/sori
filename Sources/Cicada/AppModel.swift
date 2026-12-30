@@ -1087,7 +1087,14 @@ final class AppModel: ObservableObject {
             return id.rawValue
         }
         Recognition.serverPreferred = c.transcribes
-        translator.googleOff = c.provider.id == .custom && settings.aiCustomOnly
+        translator.googleOff = true
+        if c.transcribes, let hearHost = c.hearBase?.host, AIProvider.isLocal(hearHost), c.hearBase?.port == 8000 {
+            LocalWhisperManager.shared.ensureRunning { [weak self] in
+                Task { await self?.ling.check() }
+            }
+        } else if !c.transcribes {
+            LocalWhisperManager.shared.stop()
+        }
         ling.reconfigure()
         listen.aiServiceChanged()
         roomListen.aiServiceChanged()
@@ -2422,6 +2429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     func applicationWillTerminate(_ notification: Notification) {
         model.stop()
         model.systemMic.release()
+        LocalWhisperManager.shared.stop()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

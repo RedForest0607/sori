@@ -98,32 +98,10 @@ final class VirtualMicInstaller: ObservableObject {
     private static let restartAudio =
         "/bin/launchctl kickstart -k system/com.apple.audio.coreaudiod || /usr/bin/killall coreaudiod"
 
+    /// 로컬 전용 포크(Sori)에서는 외부 드라이버 패키지 다운로드를 차단한다.
     private func download() async -> URL? {
-        state = .downloading
-        do {
-            let (tmp, response) = try await session.download(from: Self.packageURL)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                state = .failed(L("下载失败，请检查网络"))
-                return nil
-            }
-            let digest = SHA256.hash(data: try Data(contentsOf: tmp)).map { String(format: "%02x", $0) }.joined()
-            guard digest == Self.packageSHA256 else {
-                debugLog("virtual mic: checksum mismatch \(digest)")
-                state = .failed(L("安装包校验未通过，已中止安装"))
-                return nil
-            }
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LiveSubsMic", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let pkg = dir.appendingPathComponent("BlackHole2ch.pkg")
-            try? FileManager.default.removeItem(at: pkg)
-            try FileManager.default.moveItem(at: tmp, to: pkg)
-            debugLog("virtual mic: downloaded and verified \(pkg.path)")
-            return pkg
-        } catch {
-            debugLog("virtual mic: download error \(error)")
-            state = .failed(L("下载失败，请检查网络"))
-            return nil
-        }
+        state = .failed(L("로컬 전용 모드에서는 외부 다운로드를 차단합니다"))
+        return nil
     }
 
     private func runPrivileged(_ command: String, prompt: String) -> Bool {

@@ -45,25 +45,26 @@ struct AIProviderTests {
         #expect(AICheck.Speed(seconds: 6.4, thinks: false).slow)
     }
 
-    @Test func customAddressNeedsHTTPSExceptOnThisMac() {
-        #expect(AIProvider.customBase("https://api.example.com/v1")?.absoluteString == "https://api.example.com/v1/")
-        #expect(AIProvider.customBase("api.example.com/v1")?.scheme == "https")
+    @Test func customAddressAllowsOnlyLoopback() {
         #expect(AIProvider.customBase("http://localhost:11434/v1")?.absoluteString == "http://localhost:11434/v1/")
+        #expect(AIProvider.customBase("https://localhost:11434/v1")?.absoluteString == "https://localhost:11434/v1/")
         #expect(AIProvider.customBase("localhost:1234/v1")?.scheme == "http")
+        #expect(AIProvider.customBase("http://127.0.0.1:11434/v1")?.absoluteString == "http://127.0.0.1:11434/v1/")
+        #expect(AIProvider.customBase("127.0.0.1:11434/v1")?.scheme == "http")
+        #expect(AIProvider.customBase("http://[::1]:8000/v1")?.absoluteString == "http://[::1]:8000/v1/")
+        #expect(AIProvider.customBase("https://api.example.com/v1") == nil)
+        #expect(AIProvider.customBase("api.example.com/v1") == nil)
         #expect(AIProvider.customBase("http://api.example.com/v1") == nil)
         #expect(AIProvider.customBase("  ") == nil)
     }
 
-    @Test func theLocalNetworkMayUsePlainHTTP() {
-        for ok in ["http://192.168.1.20:8000/v1", "10.0.0.5:8000/v1", "http://172.20.1.1/v1", "http://100.101.102.103:8000/v1",
-                   "http://169.254.3.4/v1", "http://gpu.local:30000/v1", "http://[fd12:3456::1]:8000/v1", "http://[::1]:8000/v1"] {
-            #expect(AIProvider.customBase(ok)?.scheme == "http", "\(ok)")
-        }
-        for no in ["http://172.32.0.1/v1", "http://100.128.0.1/v1", "http://8.8.8.8/v1", "http://192.169.1.1/v1",
-                   "http://gpu.example.com/v1", "http://10.0.0.5.evil.com/v1"] {
+    @Test func localNetworkAndExternalAddressesAreRejected() {
+        for no in ["http://192.168.1.20:8000/v1", "10.0.0.5:8000/v1", "http://172.20.1.1/v1", "http://100.101.102.103:8000/v1",
+                   "http://169.254.3.4/v1", "http://gpu.local:30000/v1", "http://[fd12:3456::1]:8000/v1",
+                   "192.168.1.20:8000/v1", "http://172.32.0.1/v1", "http://100.128.0.1/v1", "http://8.8.8.8/v1",
+                   "http://192.169.1.1/v1", "http://gpu.example.com/v1", "http://10.0.0.5.evil.com/v1"] {
             #expect(AIProvider.customBase(no) == nil, "\(no)")
         }
-        #expect(AIProvider.customBase("192.168.1.20:8000/v1")?.scheme == "http")
         #expect(AIProvider.isNearby("http://192.168.1.20:8000/v1/") && !AIProvider.isLocal("http://192.168.1.20:8000/v1/"))
     }
 
