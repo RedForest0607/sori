@@ -149,7 +149,7 @@ final class FileImporter: ObservableObject {
         }
         guard !Task.isCancelled, store.session(job.id) != nil else { return }
 
-        let useLocalServer = Recognition.serverPreferred && translator.ling.transcribes
+        let useLocalServer = translator.ling.canRefineWithServer
         var lang = job.lang ?? sourceLanguages[0]
         let named = job.lang ?? sourceLanguages.first { $0.locale == settings.importLanguage }
         if useLocalServer {
@@ -167,7 +167,8 @@ final class FileImporter: ObservableObject {
             debugLog("import: \(job.id) needs a Ling key")
             return
         }
-        if useLocalServer, translator.ling.config().hearBase?.port == 8000 {
+        let hearBase = translator.ling.config().refineHearBase ?? translator.ling.config().hearBase
+        if useLocalServer, hearBase?.port == 8000 {
             let ready = await LocalWhisperManager.shared.waitUntilReady()
             guard ready else {
                 debugLog("import: \(job.id) local Whisper server not ready")

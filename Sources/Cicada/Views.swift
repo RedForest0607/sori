@@ -1192,7 +1192,7 @@ struct MainWindowView: View {
                 .buttonStyle(.plain)
                 .help(showQuotes ? L("收起原话") : L("在纪要旁显示原话"))
             }
-            if s.hasAudio, store.liveID != s.id, importer.status(of: s) == nil {
+            if s.hasAudio, store.liveID != s.id, !working(s) {
                 Menu {
                     ForEach(sourceLanguages, id: \.locale) { lang in
                         Button(lang.name) { importer.retry(s.id, lang: lang) }

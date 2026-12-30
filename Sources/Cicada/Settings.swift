@@ -139,6 +139,7 @@ final class AppSettings: ObservableObject {
             let hear = aiCustomHearModel.trimmingCharacters(in: .whitespaces)
             let hearBase = aiCustomHearBase.isEmpty ? base : AIProvider.customBase(aiCustomHearBase)
             let recognizes = aiCustomRecognize && !hear.isEmpty
+            let canRefine = !hear.isEmpty && hearBase != nil
             let textModel = aiModels["custom"] ?? ""
             let notesModel = (aiModels["custom.notes"] ?? "").trimmingCharacters(in: .whitespaces)
             let notesAddress = aiCustomNotesOwn ? aiCustomNotesBase.trimmingCharacters(in: .whitespaces) : ""
@@ -146,6 +147,7 @@ final class AppSettings: ObservableObject {
             return AIConfig(provider: p, base: base, textModel: textModel, voiceModel: voice.isEmpty ? nil : voice,
                             voiceBase: voiceBase, customVoice: name.isEmpty ? nil : name,
                             hearModel: recognizes ? hear : nil, hearBase: recognizes ? hearBase : nil,
+                            refineHearModel: canRefine ? hear : nil, refineHearBase: canRefine ? hearBase : nil,
                             notesModel: notesModel.isEmpty || notesModel == textModel ? nil : notesModel,
                             notesBase: notesBase == base ? nil : notesBase, notesOwnService: aiCustomNotesOwn,
                             notesBadAddress: !notesAddress.isEmpty && notesBase == nil)
@@ -254,10 +256,10 @@ final class AppSettings: ObservableObject {
         aiCustomVoiceBase = defaults.string(forKey: "aiCustomVoiceBase") ?? ""
         aiCustomVoice = defaults.string(forKey: "aiCustomVoice") ?? ""
         let storedHearModel = defaults.string(forKey: "aiCustomHearModel") ?? ""
-        aiCustomHearModel = storedHearModel.isEmpty ? "whisper-large-v3-turbo" : storedHearModel
+        aiCustomHearModel = storedHearModel.isEmpty ? LocalWhisperManager.defaultModel : storedHearModel
         let storedHearBase = defaults.string(forKey: "aiCustomHearBase") ?? ""
-        aiCustomHearBase = storedHearBase.isEmpty ? "http://127.0.0.1:8000/v1" : storedHearBase
-        aiCustomRecognize = defaults.object(forKey: "aiCustomRecognize") as? Bool ?? true
+        aiCustomHearBase = storedHearBase.isEmpty ? LocalWhisperManager.defaultBaseURL : storedHearBase
+        aiCustomRecognize = defaults.object(forKey: "aiCustomRecognize") as? Bool ?? false
         aiCustomOnly = true
         aiCustomNotesOwn = defaults.bool(forKey: "aiCustomNotesOwn")
         aiCustomNotesBase = defaults.string(forKey: "aiCustomNotesBase") ?? ""

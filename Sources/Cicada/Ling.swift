@@ -185,6 +185,10 @@ final class LingClient: ObservableObject {
     var clones: Bool { usable && provider.clones }
     var hearsAudio: Bool { usable && provider.hearsAudio }
     var transcribes: Bool { usable && config().transcribes }
+    var canRefineWithServer: Bool {
+        let c = config()
+        return c.provider.id == .custom && c.refineHearBase != nil && c.refineHearModel != nil
+    }
     private var noTemplateKwargs: Set<String> = []
     @Published private(set) var notesCatalog: [String] = []
 
@@ -775,7 +779,8 @@ final class LingClient: ObservableObject {
     func transcribeFile(_ audioURL: URL, language: String?, timeout: TimeInterval = 600) async throws -> (segments: [TranscribedSegment], language: String?) {
         guard let key else { throw Failure.noKey }
         let c = config()
-        guard let base = c.hearBase, let model = c.hearModel else { throw Failure.noKey }
+        guard let base = c.refineHearBase ?? c.hearBase,
+              let model = c.refineHearModel ?? c.hearModel else { throw Failure.noKey }
         let fileData = try Data(contentsOf: audioURL)
         let asked = Date()
         await acquire(.translate)

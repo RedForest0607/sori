@@ -431,4 +431,29 @@ final class LingStub: URLProtocol, @unchecked Sendable {
         }
         #expect(LingStub.sent.isEmpty && LingStub.seen.isEmpty)
     }
+
+    @Test func transcribeFileUsesRefineHearConfigWhenLiveASRDisabled() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let audioURL = folder.appendingPathComponent("refine.wav")
+        try Data([0x52, 0x49, 0x46, 0x46]).write(to: audioURL)
+        LingStub.reset(200, #"{"language": "ko", "segments": [{"start": 0.5, "end": 2.0, "text": "다시 다듬기 테스트"}]}"#)
+        let ling = client()
+        AIKey.save("sk-local-0000", "custom")
+        ling.config = {
+            AIConfig(
+                provider: .custom,
+                base: URL(string: "http://127.0.0.1:11434/v1/"),
+                textModel: "mt",
+                hearModel: nil,
+                hearBase: nil,
+                refineHearModel: LocalWhisperManager.defaultModel,
+                refineHearBase: URL(string: "http://127.0.0.1:8000/v1/")
+            )
+        }
+        #expect(!ling.transcribes)
+        #expect(ling.canRefineWithServer)
+        let (segments, lang) = try await ling.transcribeFile(audioURL, language: "ko-KR")
+        #expect(lang == "ko")
+        #expect(segments == [TranscribedSegment(text: "다시 다듬기 테스트", start: 0.5, end: 2.0)])
+    }
 }

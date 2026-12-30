@@ -378,36 +378,52 @@ struct AISettingsView: View {
         }
     }
 
-    /// 현재 선택된 로컬 ASR 엔진 모드 판별
+    /// 현재 선택된 실시간 ASR 엔진 모드 판별
     private var asrMode: String {
         if !settings.aiCustomRecognize { return "apple" }
         let base = settings.aiCustomHearBase.trimmingCharacters(in: .whitespacesAndNewlines)
         let hearModel = settings.aiCustomHearModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        if hearModel == LocalWhisperManager.defaultModel &&
-            (base.isEmpty || base.contains("127.0.0.1:8000") || base.contains("localhost:8000")) {
-            return "mlx-whisper"
+        let isLocalWhisperBase = base.isEmpty || base.contains("127.0.0.1:8000") || base.contains("localhost:8000")
+        if isLocalWhisperBase && hearModel == LocalWhisperManager.defaultModel {
+            return "mlx-q4"
+        }
+        if isLocalWhisperBase && hearModel == LocalWhisperManager.fp16Model {
+            return "mlx-fp16"
         }
         return "custom"
     }
 
     private func asrModeTitle(_ mode: String) -> String {
         switch mode {
-        case "mlx-whisper": return "MLX Whisper (whisper-large-v3-turbo)"
+        case "mlx-q4": return "MLX Whisper Q4 (실시간)"
+        case "mlx-fp16": return "MLX Whisper FP16 (실시간)"
         case "custom": return "기타 로컬 ASR 서버"
-        default: return "Apple Speech (온디바이스)"
+        default: return "Apple Speech (온디바이스 · 권장)"
+        }
+    }
+
+    private var refineModelTitle: String {
+        switch settings.aiCustomHearModel.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case LocalWhisperManager.fp16Model:
+            return "Large-v3-Turbo FP16 (기존 모델)"
+        case "", LocalWhisperManager.defaultModel:
+            return "Large-v3-Turbo Q4 (경량 · 추천)"
+        case let custom:
+            return custom
         }
     }
 
     @ViewBuilder private var hearSection: some View {
         let c = settings.aiConfig
         let mode = asrMode
+        let isManagedWhisper = mode == "mlx-q4" || mode == "mlx-fp16"
         let own = settings.aiCustomRecognize
         let hearModel = settings.aiCustomHearModel
         let host = (settings.aiCustomHearBase.isEmpty ? c.base : AIProvider.customBase(settings.aiCustomHearBase))?.host ?? textHost
         let hear = ling.aiCheck.hear
         let statusColor: Color = {
             if !own { return Palette.ok }
-            if mode == "mlx-whisper" {
+            if isManagedWhisper {
                 switch whisperManager.status {
                 case .running: return Palette.ok
                 case .starting: return Palette.warn
@@ -421,19 +437,20 @@ struct AISettingsView: View {
             Circle().fill(statusColor)
                 .frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
-                Text("음성 인식 (ASR)").font(.system(size: 13)).foregroundStyle(Palette.ink)
-                Text(mode == "mlx-whisper"
+                Text("실시간 음성 인식 (ASR)").font(.system(size: 13)).foregroundStyle(Palette.ink)
+                Text(isManagedWhisper
                      ? whisperManager.status.label
                      : own ? "로컬 ASR 서버(\(host))로 전사 (외부 전송 없음)"
-                           : "Apple Speech 온디바이스 인식 (외부 전송 없음)")
+                           : "Apple Speech 온디바이스 인식 (외부 전송 없음 · GPU 절약)")
                     .font(.system(size: 11)).foregroundStyle(Palette.tertiary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             PillMenu(
                 value: asrModeTitle(mode),
                 options: [
-                    ("apple", "Apple Speech (온디바이스)"),
-                    ("mlx-whisper", "MLX Whisper (whisper-large-v3-turbo)"),
+                    ("apple", "Apple Speech (온디바이스 · 권장)"),
+                    ("mlx-q4", "MLX Whisper Q4 (실시간)"),
+                    ("mlx-fp16", "MLX Whisper FP16 (실시간)"),
                     ("custom", "기타 로컬 ASR 서버"),
                 ]
             ) { picked in
@@ -442,9 +459,15 @@ struct AISettingsView: View {
                     settings.aiCustomRecognize = false
                     LocalWhisperManager.shared.stop()
                     model.applyAIService()
-                case "mlx-whisper":
+                case "mlx-q4":
                     settings.aiCustomRecognize = true
                     settings.aiCustomHearModel = LocalWhisperManager.defaultModel
+                    settings.aiCustomHearBase = LocalWhisperManager.defaultBaseURL
+                    open.insert("hear")
+                    model.applyAIService()
+                case "mlx-fp16":
+                    settings.aiCustomRecognize = true
+                    settings.aiCustomHearModel = LocalWhisperManager.fp16Model
                     settings.aiCustomHearBase = LocalWhisperManager.defaultBaseURL
                     open.insert("hear")
                     model.applyAIService()
@@ -456,20 +479,43 @@ struct AISettingsView: View {
             }
         }
         .padding(.horizontal, 16).frame(minHeight: 52)
+        Divider().padding(.leading, 34)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("다시 다듬기 / 파일 전사 모델").font(.system(size: 13)).foregroundStyle(Palette.ink)
+                Text("회의 종료 후 다시 다듬기 및 오디오 파일 업로드 시 로컬 MLX Whisper를 자동 실행합니다")
+                    .font(.system(size: 11)).foregroundStyle(Palette.tertiary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            PillMenu(
+                value: refineModelTitle,
+                options: [
+                    (LocalWhisperManager.defaultModel, "Large-v3-Turbo Q4 (경량 · 추천)"),
+                    (LocalWhisperManager.fp16Model, "Large-v3-Turbo FP16 (기존 모델)"),
+                ]
+            ) { picked in
+                settings.aiCustomHearModel = picked
+                if settings.aiCustomHearBase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    settings.aiCustomHearBase = LocalWhisperManager.defaultBaseURL
+                }
+                model.applyAIService()
+            }
+        }
+        .padding(.leading, 34).padding(.trailing, 16).frame(minHeight: 52)
         if own {
             VStack(alignment: .leading, spacing: 8) {
-                if mode == "mlx-whisper" {
+                if isManagedWhisper {
                     Text("앱 내부에서 자동으로 로컬 mlx-whisper-server(127.0.0.1:8000)를 실행합니다. 별도 터미널 실행이 필요 없습니다.")
                         .font(.system(size: 11)).foregroundStyle(Palette.tertiary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("루프백(127.0.0.1 / localhost) OpenAI 호환 /audio/transcriptions 서버만 허용됩니다.")
                         .font(.system(size: 11)).foregroundStyle(Palette.tertiary).fixedSize(horizontal: false, vertical: true)
                 }
-                CommitField(label: L("模型"), placeholder: "whisper-large-v3-turbo", value: hearModel) {
+                CommitField(label: L("模型"), placeholder: LocalWhisperManager.defaultModel, value: hearModel) {
                     settings.aiCustomHearModel = $0
                     model.applyAIService()
                 }
-                CommitField(label: L("地址"), placeholder: "http://127.0.0.1:8000/v1", value: settings.aiCustomHearBase) {
+                CommitField(label: L("地址"), placeholder: LocalWhisperManager.defaultBaseURL, value: settings.aiCustomHearBase) {
                     settings.aiCustomHearBase = $0
                     model.applyAIService()
                 }

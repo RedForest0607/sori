@@ -120,6 +120,8 @@ struct AIConfig: Equatable {
     var customVoice: String?
     var hearModel: String? = nil
     var hearBase: URL? = nil
+    var refineHearModel: String? = nil
+    var refineHearBase: URL? = nil
     var notesModel: String? = nil
     var notesBase: URL? = nil
     var notesOwnService = false

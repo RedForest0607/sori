@@ -12,8 +12,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
-HOST="${HOST:-127.0.0.1}"
-PORT="${PORT:-8000}"
+# zsh 내장 변수 $HOST(호스트명)와 충돌하지 않도록 전용 변수명 사용
+BIND_HOST="${WHISPER_HOST:-127.0.0.1}"
+BIND_PORT="${WHISPER_PORT:-${PORT:-8000}}"
 
 export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
 export HF_HUB_DISABLE_TELEMETRY="${HF_HUB_DISABLE_TELEMETRY:-1}"
@@ -24,4 +25,4 @@ if [[ -z "${UV_PROJECT_ENVIRONMENT:-}" && "$SCRIPT_DIR" == *".app/Contents/Resou
 fi
 
 # 로컬 uv 캐시만으로 오프라인 실행 (외부 PyPI 네트워크 접속 차단)
-exec uv run --offline --project "$SCRIPT_DIR" uvicorn server:app --host "$HOST" --port "$PORT"
+exec uv run --offline --project "$SCRIPT_DIR" uvicorn server:app --host "$BIND_HOST" --port "$BIND_PORT"

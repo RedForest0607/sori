@@ -17,7 +17,7 @@ final class LocalWhisperManager: ObservableObject {
             switch self {
             case .stopped: return "중지됨"
             case .starting: return "MLX Whisper 서버 시작 중..."
-            case .running: return "실행 중 (127.0.0.1:8000 · whisper-large-v3-turbo)"
+            case .running: return "실행 중 (127.0.0.1:8000 · MLX Whisper)"
             case .failed(let msg): return "실행 실패: \(msg)"
             }
         }
@@ -27,7 +27,8 @@ final class LocalWhisperManager: ObservableObject {
 
     static let defaultBaseURL = "http://127.0.0.1:8000/v1"
     static let defaultHealthURL = URL(string: "http://127.0.0.1:8000/health")!
-    static let defaultModel = "whisper-large-v3-turbo"
+    static let defaultModel = "whisper-large-v3-turbo-q4"
+    static let fp16Model = "whisper-large-v3-turbo"
     static let defaultScriptPath = "/Users/redforest/Documents/Ollama/sori/whisper-server/start.sh"
 
     @Published private(set) var status: Status = .stopped
@@ -138,11 +139,21 @@ final class LocalWhisperManager: ObservableObject {
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + basePath
         }
         // HuggingFace 외부 네트워크 요청 및 텔레메트리 차단
+        env["WHISPER_HOST"] = "127.0.0.1"
+        env["WHISPER_PORT"] = "8000"
         env["HF_HUB_OFFLINE"] = env["HF_HUB_OFFLINE"] ?? "1"
         env["HF_HUB_DISABLE_TELEMETRY"] = env["HF_HUB_DISABLE_TELEMETRY"] ?? "1"
         proc.environment = env
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
+        let logURL = URL(fileURLWithPath: "/tmp/sori-whisper.log")
+        FileManager.default.createFile(atPath: logURL.path, contents: nil)
+        if let fh = try? FileHandle(forWritingTo: logURL) {
+            try? fh.seekToEnd()
+            proc.standardOutput = fh
+            proc.standardError = fh
+        } else {
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
+        }
         proc.terminationHandler = { [weak self] terminated in
             Task { @MainActor in
                 guard let self, self.process === terminated else { return }

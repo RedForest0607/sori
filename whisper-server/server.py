@@ -3,7 +3,7 @@ Apple Silicon(MLX) 기반 OpenAI 호환 로컬 STT(음성 인식) 서버.
 
 주요 기능:
 - Cicada 등 OpenAI 호환 음성 인식 클라이언트와 `/v1/audio/transcriptions` 엔드포인트로 연동
-- 기본 모델로 `mlx-community/whisper-large-v3-turbo` 사용 (Metal GPU 가속)
+- 기본 모델로 `mlx-community/whisper-large-v3-turbo-q4` 사용 (Metal GPU 가속)
 - 인프라/DevOps 한국어·영어 혼용 회의에 최적화된 기본 initial_prompt 지원
 - 동시 요청 시 Metal GPU 경합을 막기 위한 스레드 락 적용
 """
@@ -11,6 +11,7 @@ Apple Silicon(MLX) 기반 OpenAI 호환 로컬 STT(음성 인식) 서버.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import tempfile
 import threading
@@ -39,7 +40,7 @@ logger = logging.getLogger("mlx-whisper-server")
 # 기본 MLX Whisper 모델 (환경변수로 교체 가능)
 DEFAULT_MODEL_REPO = os.getenv(
     "WHISPER_MODEL_REPO",
-    "mlx-community/whisper-large-v3-turbo",
+    "mlx-community/whisper-large-v3-turbo-q4",
 )
 
 # 기본 언어 설정 (빈 문자열이면 Whisper 자동 언어 감지)
@@ -71,7 +72,10 @@ MAX_COMPRESSION_RATIO = 2.4
 # 클라이언트가 OpenAI 표준 모델명(whisper-1 등)을 보내도 로컬 MLX 모델로 매핑
 MODEL_ALIAS_MAP: dict[str, str] = {
     "whisper-1": DEFAULT_MODEL_REPO,
-    "whisper-large-v3-turbo": DEFAULT_MODEL_REPO,
+    "whisper-large-v3-turbo-q4": "mlx-community/whisper-large-v3-turbo-q4",
+    "mlx-community/whisper-large-v3-turbo-q4": "mlx-community/whisper-large-v3-turbo-q4",
+    "whisper-large-v3-turbo": "mlx-community/whisper-large-v3-turbo",
+    "mlx-community/whisper-large-v3-turbo": "mlx-community/whisper-large-v3-turbo",
     DEFAULT_MODEL_REPO: DEFAULT_MODEL_REPO,
 }
 
@@ -120,14 +124,47 @@ def is_silent_audio(audio: np.ndarray) -> bool:
     return rms < SILENCE_RMS_THRESHOLD or peak < SILENCE_PEAK_THRESHOLD
 
 
+def _finite_float(value: Any, default: float = 0.0) -> float:
+    """임의의 값을 유한한 Python float로 변환한다. NaN/Inf/변환 불가 시 default를 반환한다."""
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    return num if math.isfinite(num) else default
+
+
+def sanitize_json_value(value: Any) -> Any:
+    """NaN/Inf 부동소수점과 numpy 스칼라를 JSON 직렬화 가능한 Python 값으로 재귀 정규화한다."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (float, np.floating)):
+        num = float(value)
+        return num if math.isfinite(num) else None
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.ndarray):
+        return [sanitize_json_value(item) for item in value.tolist()]
+    if isinstance(value, dict):
+        return {str(k): sanitize_json_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [sanitize_json_value(item) for item in value]
+    return value
+
+
 def filter_hallucinated_segments(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """무음 확률이나 압축률이 높은 환각·반복 루프 세그먼트를 제거한다."""
-    return [
-        seg
-        for seg in segments
-        if seg.get("no_speech_prob", 0.0) <= MAX_NO_SPEECH_PROB
-        and seg.get("compression_ratio", 0.0) <= MAX_COMPRESSION_RATIO
-    ]
+    """무음 확률이나 압축률이 높은 환각·반복 루프 세그먼트를 제거하고 JSON 안전 값으로 정규화한다."""
+    filtered: list[dict[str, Any]] = []
+    for seg in segments:
+        if not isinstance(seg, dict):
+            continue
+        no_speech_prob = _finite_float(seg.get("no_speech_prob"), 0.0)
+        compression_ratio = _finite_float(seg.get("compression_ratio"), 0.0)
+        if no_speech_prob <= MAX_NO_SPEECH_PROB and compression_ratio <= MAX_COMPRESSION_RATIO:
+            sanitized = sanitize_json_value(seg)
+            sanitized["start"] = _finite_float(seg.get("start"), 0.0)
+            sanitized["end"] = _finite_float(seg.get("end"), 0.0)
+            filtered.append(sanitized)
+    return filtered
 
 
 def format_transcription_response(
@@ -142,16 +179,17 @@ def format_transcription_response(
         return PlainTextResponse(content=text)
 
     if fmt == "verbose_json":
-        return JSONResponse(
-            content={
+        payload = sanitize_json_value(
+            {
                 "task": "transcribe",
                 "language": language,
                 "text": text,
                 "segments": segments,
             }
         )
+        return JSONResponse(content=payload)
 
-    return JSONResponse(content={"text": text})
+    return JSONResponse(content=sanitize_json_value({"text": text}))
 
 
 @app.get("/health")
@@ -169,9 +207,9 @@ def list_models() -> dict[str, Any]:
     """OpenAI 호환 클라이언트 연결 검증용 모델 목록 엔드포인트."""
     now = int(time.time())
     model_ids = [
+        "whisper-large-v3-turbo-q4",
         "whisper-large-v3-turbo",
         "whisper-1",
-        DEFAULT_MODEL_REPO,
     ]
     return {
         "object": "list",
@@ -190,7 +228,7 @@ def list_models() -> dict[str, Any]:
 @app.post("/v1/audio/transcriptions")
 async def create_transcription(
     file: UploadFile = File(...),
-    model: str = Form("whisper-large-v3-turbo"),
+    model: str = Form("whisper-large-v3-turbo-q4"),
     language: str | None = Form(None),
     prompt: str | None = Form(None),
     response_format: str = Form("json"),
