@@ -2,12 +2,12 @@ import AppKit
 
 @MainActor
 enum AboutPanel {
-    static let website = URL(string: "https://cicada.indaloop.app/")!
-    static let issues = UpdateChecker.repository.appendingPathComponent("issues/new")
+    static let website = URL(string: "https://github.com/RedForest0607/sori")!
+    static let issues = URL(string: "https://github.com/RedForest0607/sori/issues")!
 
     static func show() {
         NSApp.activate()
-        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: appDisplayName, .credits: credits])
     }
 
     private static var credits: NSAttributedString {

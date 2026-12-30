@@ -13,7 +13,7 @@ ICONSET=build/AppIcon.iconset
 rm -rf "$APP" "$ICONSET" build/Cicada.app build/LiveSubs.app
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-cp "$BIN/Cicada" "$APP/Contents/MacOS/Cicada"
+cp "$BIN/Cicada" "$APP/Contents/MacOS/Sori"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/sample/sample.m4a "$APP/Contents/Resources/"
 cp -R Resources/models/SpeakerEmbedding.mlpackage "$APP/Contents/Resources/"

@@ -11,7 +11,7 @@ final class UpdateChecker {
         let size: Int
     }
 
-    static let repository = URL(string: "https://github.com/wquguru/cicada")!
+    static let repository = URL(string: "https://github.com/RedForest0607/sori")!
 
     var feed = ProcessInfo.processInfo.environment["CICADA_UPDATE_FEED"].flatMap(URL.init(string:))
         ?? URL(string: "https://api.github.com/repos/wquguru/cicada/releases?per_page=20")!

@@ -1192,12 +1192,6 @@ struct MainWindowView: View {
                 .buttonStyle(.plain)
                 .help(showQuotes ? L("收起原话") : L("在纪要旁显示原话"))
             }
-            Button { sharing = s } label: {
-                Text("分享…").font(.system(size: 13)).foregroundStyle(Palette.secondary)
-            }
-            .buttonStyle(.plain)
-            .disabled((s.lines.isEmpty && (s.notes?.isEmpty ?? true)) || store.liveID == s.id || importer.status(of: s) != nil)
-            .sheet(item: $sharing) { shared in ShareSheet(session: shared) { sharing = nil } }
             if s.hasAudio, store.liveID != s.id, importer.status(of: s) == nil {
                 Menu {
                     ForEach(sourceLanguages, id: \.locale) { lang in

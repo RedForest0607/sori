@@ -295,16 +295,12 @@ struct OnboardingView: View {
         nonmutating set { model.onboardingStep = newValue }
     }
     var onFinish: () -> Void
-    static let steps = 4
-    static let done = 5
+    static let steps = 3
+    static let done = 4
 
     private var stepNames: [String] {
-        Recognition.cloudOnly
-            ? [L("听声音"), L("接 Ling"), L("看效果"), L("同声传译")]
-            : [L("听声音"), L("看效果"), L("接 Ling"), L("同声传译")]
+        [L("听声音"), L("看效果"), L("同声传译")]
     }
-    private var keyStep: Int { Recognition.cloudOnly ? 2 : 3 }
-    private var tryStep: Int { Recognition.cloudOnly ? 3 : 2 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -313,9 +309,8 @@ struct OnboardingView: View {
             Group {
                 switch step {
                 case 1: permissions
-                case tryStep: tryIt
-                case keyStep: OnboardingKeyStep(model: model, ling: model.ling, settings: settings, skipping: $model.onboardingKeySkip)
-                case 4: speaking
+                case 2: tryIt
+                case 3: speaking
                 default: closing
                 }
             }
@@ -365,7 +360,7 @@ struct OnboardingView: View {
 
     @ViewBuilder private var footer: some View {
         HStack(spacing: 16) {
-            if step > 1 && !(step == 4 && model.onboardingSpeakSetup == .checklist) {
+            if step > 1 && !(step == 3 && model.onboardingSpeakSetup == .checklist) {
                 Button("上一步") {
                     model.onboardingKeySkip = false
                     step -= 1
@@ -379,11 +374,9 @@ struct OnboardingView: View {
                     .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.secondary)
                     .padding(.horizontal, 24).frame(height: 44)
                     .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.87)))
-            case keyStep:
-                OnboardingKeyFooter(ling: model.ling, skipping: $model.onboardingKeySkip, next: { step = keyStep + 1 })
-            case 4 where !speakSetupShown:
+            case 3 where !speakSetupShown:
                 EmptyView()
-            case 4:
+            case 3:
                 if model.onboardingSpeakSetup == .checklist {
                     Button("先不用了") {
                         model.onboardingSpeakSetup = .ask
@@ -736,28 +729,6 @@ struct OnboardingNotesTeaser: View {
     @ObservedObject var ling: LingClient
 
     var body: some View {
-        if ling.hasKey {
-            Text("字幕条可任意拖动，拖拽右下角可调整大小。").font(.system(size: 12)).foregroundStyle(Palette.secondary)
-        } else if Recognition.cloudOnly {
-            Text("先在上一步接上 Ling key，示例会议才能识别出实时字幕。").font(.system(size: 12)).foregroundStyle(Palette.accentInk)
-        } else {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach([1.0, 0.8, 0.9], id: \.self) { w in
-                        Capsule().fill(Color(white: 0.87)).frame(width: 110 * w, height: 6)
-                    }
-                }
-                .frame(width: 110, alignment: .leading)
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("开会时，这些字幕还能整理成纪要").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
-                    Text("下一步接上 Ling 就有").font(.system(size: 12)).foregroundStyle(Palette.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 18).padding(.vertical, 12)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Palette.line, lineWidth: 1))
-        }
+        Text("字幕条可任意拖动，拖拽右下角可调整大小。").font(.system(size: 12)).foregroundStyle(Palette.secondary)
     }
 }

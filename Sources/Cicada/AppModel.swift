@@ -240,7 +240,7 @@ final class AppModel: ObservableObject {
         translator.onHealth = { [weak self] in self?.translationHealth = $0 }
         translator.proxyHint = { await ProxyProbe.hint() }
 
-        ling.config = { [weak self] in self?.settings.aiConfig ?? AIConfig(provider: .ling, base: AIProvider.ling.base, textModel: "Ling-3.1-flash") }
+        ling.config = { [weak self] in self?.settings.aiConfig ?? AIConfig(provider: .custom, base: URL(string: "http://127.0.0.1:11434/v1/"), textModel: "cicada-qwen") }
         listen.translator = translator
         roomListen.translator = translator
         roomListen.voiceMic = voiceMic
@@ -1066,13 +1066,9 @@ final class AppModel: ObservableObject {
         Task { await ling.setKey(key) }
     }
 
-    var canSwitchToLing: Bool { settings.provider.id != .ling && AIKey.read("ling") != nil }
+    var canSwitchToLing: Bool { false }
 
-    func switchToLing() {
-        guard canSwitchToLing else { return }
-        settings.aiProvider = AIProvider.Kind.ling.rawValue
-        applyAIService()
-    }
+    func switchToLing() {}
 
     func applyAIService() {
         let c = settings.aiConfig

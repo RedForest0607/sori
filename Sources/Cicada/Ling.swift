@@ -153,8 +153,7 @@ final class LingClient: ObservableObject {
     var simulateCheck: AICheck.Reason?
     var simulateBalance: Double?
     var simulateLocalNetwork = false
-    var config: () -> AIConfig = { AIConfig(provider: .ling, base: AIProvider.ling.base, textModel: "Ling-3.1-flash",
-                                            voiceModel: "Ming-3.0-tts-0.5B", voiceBase: AIProvider.ling.base) }
+    var config: () -> AIConfig = { AIConfig(provider: .custom, base: URL(string: "http://127.0.0.1:11434/v1/"), textModel: "cicada-qwen") }
     var provider: AIProvider { config().provider }
 
     var simulate: Failure?
