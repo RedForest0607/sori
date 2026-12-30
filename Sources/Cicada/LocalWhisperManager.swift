@@ -39,6 +39,11 @@ final class LocalWhisperManager: ObservableObject {
         if let env = ProcessInfo.processInfo.environment["SORI_WHISPER_SCRIPT"], !env.isEmpty {
             return env
         }
+        if let bundled = Bundle.main.resourceURL?
+            .appendingPathComponent("whisper-server/start.sh").path,
+           FileManager.default.isExecutableFile(atPath: bundled) {
+            return bundled
+        }
         return Self.defaultScriptPath
     }
 
